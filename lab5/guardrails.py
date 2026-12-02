@@ -109,7 +109,7 @@ Question: """
 
 def ask_ollama(prompt, model=MODEL, system=None, max_tokens=400, json_mode=False):
     body = {"model": model, "prompt": prompt, "stream": False,
-            "options": {"temperature": 0, "num_predict": max_tokens}}
+            "options": {"temperature": 0, "num_predict": max_tokens, "num_ctx": 8192}}
     if system:
         body["system"] = system
     if json_mode:

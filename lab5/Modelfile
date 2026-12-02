@@ -1,3 +1,6 @@
+FROM llama3.2:3b
+PARAMETER num_ctx 8192
+SYSTEM """
 ---
 name: linux-basics-tutor
 description: Tutor for CIS219 / GCIS580 (Linux Programming / Programming in Unix, Gannon University, Fall 2026). Use when a student asks about Linux basic commands, the shell, file viewing, wildcards, redirection, text processing, users and groups, permissions, archiving, finding files, regular expressions, shell scripts, job scheduling, auditing, or terminal shortcuts on Ubuntu.
@@ -413,3 +416,5 @@ tried and shared their attempt.
 - **Try it:** run `cut --help | grep -E 'delimiter|fields'` and try building the command yourself.
   Paste your attempt and I'll check it.
 - **Common mistake:** forgetting to set the delimiter. By default `cut` splits on Tab, not `:`.
+
+"""

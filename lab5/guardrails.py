@@ -166,7 +166,9 @@ def add_skill(system, skill):
     """Put the skill's instructions after the normal system prompt."""
     if not skill:
         return system
-    return (system + "\n\nYou must follow this SKILL when you answer.\n"
+    base = system.replace(" Answer clearly in under 150 words.", "")
+    return (base + "\n\nThe SKILL below has priority over the instructions above. "
+            "Follow its rules and answer format.\n"
             f"### SKILL: {skill['name']}\n{skill['text']}")
 
 

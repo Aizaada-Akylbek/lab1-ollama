@@ -100,24 +100,32 @@ def _distance(a, b):
 
 
 def _command_words(question):
-    """(first word, rest of the words) for each command: start of the line, after
-    | ; && || and sudo, inside `backticks`, and after "what does/is" ("what does mkdri do")."""
-    pieces = re.split(r"\|\||&&|[|;]", question.strip())
-    pieces += re.findall(r"`([^`]+)`", question)
-    loose = len(pieces)          # words found below are inside a sentence: stricter check
-    # Command names inside a question: "what does whmo do", "what does command whmo",
-    # "what is the mkdri command", "explain command chmdo".
+    """(first word, rest, strict) for each place a command name can be.
+    strict=True: the word is inside a sentence, so only a one-letter slip counts as a typo."""
+    found = []                                              # (text, strict)
+    for piece in re.split(r"\|\||&&|[|;]", question.strip()):   # the line, split at | ; && ||
+        found.append((piece, False))
+    for piece in re.findall(r"`([^`]+)`", question):         # `backticks`
+        found.append((piece, False))
+    word = r"[`'\"]?([\w+.~-]+)[`'\"]?"
     filler = r"(?:(?:the|a|an|this|linux|bash|unix|command|commands)\s+)*"
-    pieces += re.findall(r"\b(?:what|how)\s+(?:does|is|do)\s+" + filler + r"[`'\"]?([\w+.~-]+)", question, flags=re.I)
-    pieces += re.findall(r"\b(?:explain|about|use|using|run|ran|type|typed|try|tried)\s+(?:the\s+|a\s+)?commands?\s+[`'\"]?([\w+.~-]+)", question, flags=re.I)
-    pieces += re.findall(r"[`'\"]?([\w+.~-]+)[`'\"]?\s+commands?\b", question, flags=re.I)
+    # "what does command whmo?", "what means command whmi", "is the command X?" -> normal check
+    for w in re.findall(r"\bcommands?\s+" + word + r"\s*(?:\?|$|do\b|does\b|mean)", question, flags=re.I):
+        found.append((w, False))
+    # "what does whmo do", "what is the mkdri command", "explain command chmdo" -> strict
+    for w in re.findall(r"\b(?:what|how)\s+(?:does|is|do|means?)\s+" + filler + word, question, flags=re.I):
+        found.append((w, True))
+    for w in re.findall(r"\b(?:explain|about|use|using|run|ran|type|typed|try|tried)\s+(?:the\s+|a\s+)?commands?\s+" + word, question, flags=re.I):
+        found.append((w, True))
+    for w in re.findall(word + r"\s+commands?\b", question, flags=re.I):
+        found.append((w, True))
     out = []
-    for i, piece in enumerate(pieces):
-        tokens = piece.strip().strip("`").split()
+    for text, strict in found:
+        tokens = text.strip().strip("`").split()
         while tokens and tokens[0] == "sudo":
             tokens = tokens[1:]
         if tokens:
-            out.append((tokens[0], tokens[1:], i >= loose))
+            out.append((tokens[0], tokens[1:], strict))
     return out
 
 
@@ -173,10 +181,12 @@ def check_spelling(question):
             continue
         if not re.fullmatch(r"[a-zA-Z0-9+-]{2,12}", w):
             continue
-        best = min(LINUX_COMMANDS, key=lambda c: (_distance(low, c), abs(len(c) - len(low))))
+        dist = min(_distance(low, c) for c in LINUX_COMMANDS)
         limit = 1 if (len(low) <= 3 or strict) else 2
-        if _distance(low, best) <= limit:
-            problems.append((w, best, f'"{w}" is not a command. It is a misspelling.'))
+        if dist <= limit:
+            close = sorted((c for c in LINUX_COMMANDS if _distance(low, c) == dist),
+                           key=lambda c: (abs(len(c) - len(low)), c))[:3]
+            problems.append((w, " or ".join(close), f'"{w}" is not a command. It is a misspelling.'))
     unique = []
     for p in problems:                      # the same typo can be found twice
         if p[0] not in [u[0] for u in unique]:
@@ -190,8 +200,9 @@ def spelling_warning(question, problems):
              f"You typed:    {question}"]
     for n, (typed, suggestion, why) in enumerate(problems, 1):
         lines.append(f"Problem {n}:    {why}  Did you mean: {suggestion}")
-        fixed = re.sub(r"(?<![\w-])" + re.escape(typed) + r"(?![\w-])", suggestion, fixed, count=1)
-    lines.append(f"Corrected:    {fixed}")
+        fixed = re.sub(r"(?<![\w-])" + re.escape(typed) + r"(?![\w-])", suggestion.split(" or ")[0], fixed, count=1)
+    if not any(" or " in sug for _, sug, _ in problems):    # only when the fix is certain
+        lines.append(f"Corrected:    {fixed}")
     lines.append("Retype the corrected command. Tip: press Tab while typing a command name to avoid typos.")
     return "\n".join(lines)
 

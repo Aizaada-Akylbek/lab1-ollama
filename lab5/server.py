@@ -5,7 +5,9 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
+import uuid
 import urllib.request
 import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,6 +17,27 @@ import skills
 
 PORT = 8000
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+# Codespaces closes a request after about 100 s with "504 Gateway Timeout", and big
+# models on CPU can take longer. So /api/ask starts the work and answers at once with a
+# job id; the page asks /api/result?id=... every 2 seconds until the answer is ready.
+JOBS = {}
+
+
+def run_job(job_id, question, model, skill):
+    t0 = time.time()
+    try:
+        result = guardrails.answer(question, model, skill)
+        result["seconds"] = round(time.time() - t0, 1)
+        print(f"[{model:13}] [{(result['skill'] or 'no skill'):14}] {result['color']:6} ({result['layer']:5}) {result['seconds']:5}s  {question[:50]}")
+        JOBS[job_id] = {"status": "done", "result": result}
+    except urllib.error.HTTPError as e:
+        msg = e.read().decode()[:300]
+        if e.code == 404:
+            msg += f"  ->  Pull it first:  ollama pull {model}"
+        JOBS[job_id] = {"status": "done", "result": {"error": f"Ollama error {e.code}: {msg}"}}
+    except Exception as e:
+        JOBS[job_id] = {"status": "done", "result": {"error": f"Ollama not reachable: {e}. Is 'ollama serve' running?"}}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -27,6 +50,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path.startswith("/api/result"):
+            job_id = self.path.split("id=", 1)[-1]
+            job = JOBS.get(job_id)
+            if not job:
+                return self._send(404, json.dumps({"error": "Unknown job. Ask the question again."}))
+            if job["status"] == "done":
+                JOBS.pop(job_id, None)
+                return self._send(200, json.dumps({"status": "done", **job["result"]}))
+            return self._send(200, json.dumps({"status": "running", "seconds": round(time.time() - job["started"])}))
         if self.path == "/api/models":
             try:
                 have = guardrails.installed_models()
@@ -62,11 +94,10 @@ class Handler(BaseHTTPRequestHandler):
                 skill = skills.load_skills().get(skill_name)   # re-read, so edits show up at once
                 if not skill:
                     return self._send(400, json.dumps({"error": f"Unknown skill: {skill_name}"}))
-            t0 = time.time()
-            result = guardrails.answer(question, model, skill)
-            result["seconds"] = round(time.time() - t0, 1)
-            print(f"[{model:13}] [{(result['skill'] or 'no skill'):14}] {result['color']:6} ({result['layer']:5}) {result['seconds']:5}s  {question[:50]}")
-            self._send(200, json.dumps(result))
+            job_id = uuid.uuid4().hex
+            JOBS[job_id] = {"status": "running", "started": time.time()}
+            threading.Thread(target=run_job, args=(job_id, question, model, skill), daemon=True).start()
+            self._send(200, json.dumps({"job": job_id}))
         except urllib.error.HTTPError as e:
             msg = e.read().decode()[:300]
             if e.code == 404:

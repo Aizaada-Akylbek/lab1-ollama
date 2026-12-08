@@ -134,7 +134,9 @@ async function ask() {
   try {
     const r = await fetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question, model, skill }) });
-    const d = await r.json();
+    const raw = await r.text();
+    if (!raw) throw new Error(`the server sent an empty reply (HTTP ${r.status}). Check the terminal: is python3 server.py still running? A very slow model can also time out - try a smaller model.`);
+    const d = JSON.parse(raw);
     if (d.error) { err.textContent = d.error; }
     else {
       box.className = 'result ' + d.color;

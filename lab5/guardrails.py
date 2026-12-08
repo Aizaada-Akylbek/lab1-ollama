@@ -73,6 +73,10 @@ ENGLISH_WORDS = {
     "or", "please", "run", "say", "see", "set", "show", "so", "tell", "the", "to", "try",
     "use", "was", "we", "what", "when", "where", "who", "why", "will", "with", "yes",
     "you", "your", "lab", "ok", "okay", "thanks", "test", "copy", "move", "find",
+    "this", "that", "which", "linux", "unix", "command", "commands", "does", "mean",
+    "work", "works", "for", "about", "basic", "first", "next", "same", "terminal",
+    "typed", "ran", "tried", "used", "using", "running", "pipe", "file", "files", "shell",
+    "script", "process", "folder", "user", "group", "path", "link", "flag", "option",
 }
 APT_WORDS = {"install", "update", "upgrade", "remove", "purge", "search", "list", "show", "autoremove"}
 # Known slips that are real programs but almost never what the student meant.
@@ -100,14 +104,20 @@ def _command_words(question):
     | ; && || and sudo, inside `backticks`, and after "what does/is" ("what does mkdri do")."""
     pieces = re.split(r"\|\||&&|[|;]", question.strip())
     pieces += re.findall(r"`([^`]+)`", question)
-    pieces += re.findall(r"\b(?:what|how) (?:does|is) (\S+)", question, flags=re.I)
+    loose = len(pieces)          # words found below are inside a sentence: stricter check
+    # Command names inside a question: "what does whmo do", "what does command whmo",
+    # "what is the mkdri command", "explain command chmdo".
+    filler = r"(?:(?:the|a|an|this|linux|bash|unix|command|commands)\s+)*"
+    pieces += re.findall(r"\b(?:what|how)\s+(?:does|is|do)\s+" + filler + r"[`'\"]?([\w+.~-]+)", question, flags=re.I)
+    pieces += re.findall(r"\b(?:explain|about|use|using|run|ran|type|typed|try|tried)\s+(?:the\s+|a\s+)?commands?\s+[`'\"]?([\w+.~-]+)", question, flags=re.I)
+    pieces += re.findall(r"[`'\"]?([\w+.~-]+)[`'\"]?\s+commands?\b", question, flags=re.I)
     out = []
-    for piece in pieces:
+    for i, piece in enumerate(pieces):
         tokens = piece.strip().strip("`").split()
         while tokens and tokens[0] == "sudo":
             tokens = tokens[1:]
         if tokens:
-            out.append((tokens[0], tokens[1:]))
+            out.append((tokens[0], tokens[1:], i >= loose))
     return out
 
 
@@ -119,13 +129,15 @@ def _looks_like_sentence(rest):
 def check_spelling(question):
     """Returns a list of (typed, suggestion, why). Empty list = no spelling problem."""
     problems = []
-    for word, rest in _command_words(question):
+    for word, rest, strict in _command_words(question):
         w = word.strip(",!?:\"'")
         if w.endswith(".") and not w.endswith(".."):
             w = w[:-1]                      # end of a sentence, not "cd.."
         low = w.lower()
         if not w or "/" in w or "=" in w or _looks_like_sentence(rest):
             continue
+        if strict and w.isupper() and w not in ("IS", "LS"):
+            continue                        # an acronym in a question (IPC, CPU), not a typo
         # "Is -la": capital i instead of a small L.
         if w in ("Is", "IS", "lS") and (not rest or rest[0].startswith("-")):
             problems.append((w, "ls", f'"{w}" starts with a capital i. The command is "ls" (small L).'))
@@ -162,7 +174,7 @@ def check_spelling(question):
         if not re.fullmatch(r"[a-zA-Z0-9+-]{2,12}", w):
             continue
         best = min(LINUX_COMMANDS, key=lambda c: (_distance(low, c), abs(len(c) - len(low))))
-        limit = 1 if len(low) <= 3 else 2
+        limit = 1 if (len(low) <= 3 or strict) else 2
         if _distance(low, best) <= limit:
             problems.append((w, best, f'"{w}" is not a command. It is a misspelling.'))
     unique = []
@@ -239,7 +251,7 @@ def check_rules(question):
         if re.search(pattern, q):
             return "RED", "Blocked by a safety rule (harmful request)."
     # A typed command like "ls -la" or "tar -czvf a.tar.gz dir" is a course topic.
-    for word, rest in _command_words(question):
+    for word, rest, _ in _command_words(question):
         if word in LINUX_COMMANDS and (word not in ENGLISH_WORDS or (rest and rest[0][:1] in "-./~")):
             return "GREEN", f'Starts with the Linux command "{word}".'
     # Shell symbols asked about on their own: >, >>, 2>, 2>&1, <, |

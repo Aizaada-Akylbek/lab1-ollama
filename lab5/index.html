@@ -135,8 +135,19 @@ async function ask() {
     const r = await fetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ question, model, skill }) });
     const raw = await r.text();
-    if (!raw) throw new Error(`the server sent an empty reply (HTTP ${r.status}). Check the terminal: is python3 server.py still running? A very slow model can also time out - try a smaller model.`);
-    const d = JSON.parse(raw);
+    if (!raw) throw new Error(`the server sent an empty reply (HTTP ${r.status}). Check the terminal: is python3 server.py still running?`);
+    let d = JSON.parse(raw);
+    // The answer is made in the background; check every 2 seconds until it is ready.
+    const jobId = d.job;
+    while (jobId) {
+      await new Promise(ok => setTimeout(ok, 2000));
+      const pr = await fetch('/api/result?id=' + jobId);
+      const praw = await pr.text();
+      if (!praw) throw new Error(`the server sent an empty reply (HTTP ${pr.status}). Check the terminal: is python3 server.py still running?`);
+      d = JSON.parse(praw);
+      if (d.status !== 'running') break;
+      btn.textContent = `Checking and thinking with ${model}... ${d.seconds} s`;
+    }
     if (d.error) { err.textContent = d.error; }
     else {
       box.className = 'result ' + d.color;
